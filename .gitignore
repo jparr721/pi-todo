@@ -1,0 +1,10 @@
+node_modules/
+coverage/
+*.tgz
+
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*.swo
+*~

@@ -1,7 +1,8 @@
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { StringEnum } from "@earendil-works/pi-ai";
-import { Type, type Static } from "typebox";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { type Static, Type } from "typebox";
 import { Value } from "typebox/value";
+import { renderTodoText, type TodoItem, TodoWidget, todoSummary } from "./widget.js";
 
 const TODO_READ_TOOL = "todo_read";
 const TODO_WRITE_TOOL = "todo_write";
@@ -20,7 +21,6 @@ const todoClearedSchema = Type.Object({
 });
 const todoStateSchema = Type.Union([todoSnapshotSchema, todoClearedSchema]);
 
-type TodoItem = Static<typeof todoItemSchema>;
 type TodoState = Static<typeof todoStateSchema>;
 
 function sanitizeTodoContent(content: string): string {
@@ -41,26 +41,6 @@ function normalizeTodos(todos: TodoItem[]): TodoItem[] {
     }
     return { ...todo, content };
   });
-}
-
-function displayTodos(todos: TodoItem[]): string[] {
-  if (todos.length === 0) return ["No active todos."];
-
-  return [
-    "Todos:",
-    ...todos.map((todo) => {
-      const marker = todo.status === "completed" ? "x" : todo.status === "in_progress" ? ">" : " ";
-      return `  [${marker}] ${todo.content}`;
-    }),
-  ];
-}
-
-function todoSummary(todos: TodoItem[]): string {
-  if (todos.length === 0) return "No active todos.";
-
-  const completed = todos.filter((todo) => todo.status === "completed").length;
-  const inProgress = todos.filter((todo) => todo.status === "in_progress").length;
-  return `${todos.length} todos (${inProgress} in progress, ${completed} completed).`;
 }
 
 function persistedState(todos: TodoItem[]): TodoState {
@@ -89,27 +69,69 @@ function restoreTodos(ctx: ExtensionContext): TodoItem[] {
   return restored;
 }
 
-function updateWidget(ctx: ExtensionContext, todos: TodoItem[]): void {
-  if (ctx.mode === "tui") {
-    ctx.ui.setWidget(TODO_WIDGET_ID, todos.length === 0 ? undefined : displayTodos(todos));
+/** Contents completed since the previous state, for the strike-out animation. */
+function newlyCompletedContents(previous: TodoItem[], next: TodoItem[]): string[] {
+  const wasOpen = new Map<string, boolean>();
+  for (const todo of previous) {
+    if (todo.status !== "completed") wasOpen.set(todo.content, true);
   }
+  return next
+    .filter((todo) => todo.status === "completed" && wasOpen.get(todo.content))
+    .map((todo) => todo.content);
 }
 
 export default function (pi: ExtensionAPI) {
   let todos: TodoItem[] = [];
+  let widget: TodoWidget | undefined;
+
+  const clearWidget = (ctx: ExtensionContext) => {
+    widget = undefined;
+    if (ctx.mode === "tui") {
+      ctx.ui.setWidget(TODO_WIDGET_ID, undefined);
+    }
+  };
+
+  /** Render fresh state without animations, creating the widget when needed. */
+  const paintWidget = (ctx: ExtensionContext) => {
+    if (ctx.mode !== "tui") return;
+    if (todos.length === 0) {
+      clearWidget(ctx);
+      return;
+    }
+    if (!widget) {
+      ctx.ui.setWidget(TODO_WIDGET_ID, (tui, theme) => {
+        widget = new TodoWidget(tui, theme);
+        widget.setTodos(todos);
+        return widget;
+      });
+    } else {
+      widget.setTodos(todos);
+    }
+  };
+
+  /** Apply a new checklist, animating items that just flipped to completed. */
+  const applyTodos = (ctx: ExtensionContext, next: TodoItem[]) => {
+    const completions = newlyCompletedContents(todos, next);
+    todos = next;
+    paintWidget(ctx);
+    if (widget && completions.length > 0) {
+      widget.completeNow(completions);
+    }
+  };
 
   pi.on("session_start", (_event, ctx) => {
     todos = restoreTodos(ctx);
-    updateWidget(ctx, todos);
+    widget = undefined;
+    paintWidget(ctx);
   });
 
   pi.on("session_tree", (_event, ctx) => {
     todos = restoreTodos(ctx);
-    updateWidget(ctx, todos);
+    paintWidget(ctx);
   });
 
   pi.on("session_shutdown", (_event, ctx) => {
-    ctx.ui.setWidget(TODO_WIDGET_ID, undefined);
+    clearWidget(ctx);
   });
 
   pi.registerTool({
@@ -124,7 +146,7 @@ export default function (pi: ExtensionAPI) {
     async execute() {
       return {
         content: [
-          { type: "text", text: `${todoSummary(todos)}\n${displayTodos(todos).join("\n")}` },
+          { type: "text", text: [todoSummary(todos), ...renderTodoText(todos)].join("\n") },
         ],
         details: { todos },
       };
@@ -152,11 +174,10 @@ export default function (pi: ExtensionAPI) {
         };
       }
 
-      todos = normalizeTodos(params.todos);
-      updateWidget(ctx, todos);
+      applyTodos(ctx, normalizeTodos(params.todos));
       return {
         content: [
-          { type: "text", text: `${todoSummary(todos)}\n${displayTodos(todos).join("\n")}` },
+          { type: "text", text: [todoSummary(todos), ...renderTodoText(todos)].join("\n") },
         ],
         details: persistedState(todos),
       };
@@ -166,8 +187,8 @@ export default function (pi: ExtensionAPI) {
   pi.registerCommand("todos", {
     description: "Show the current session todo checklist",
     handler: async (_args, ctx) => {
-      updateWidget(ctx, todos);
-      ctx.ui.notify(`${todoSummary(todos)}\n${displayTodos(todos).join("\n")}`, "info");
+      paintWidget(ctx);
+      ctx.ui.notify([todoSummary(todos), ...renderTodoText(todos)].join("\n"), "info");
     },
   });
 }

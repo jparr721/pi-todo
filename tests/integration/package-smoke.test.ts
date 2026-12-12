@@ -58,6 +58,7 @@ describe("release package", () => {
         "README.md",
         "package.json",
         "src/index.ts",
+        "src/widget.ts",
       ]),
     );
     expect(
@@ -103,6 +104,7 @@ describe("release package", () => {
     for (const packageName of [
       "@earendil-works/pi-ai",
       "@earendil-works/pi-coding-agent",
+      "@earendil-works/pi-tui",
       "typebox",
     ]) {
       expect(await exists(join(installRoot, "node_modules", packageName, "package.json"))).toBe(

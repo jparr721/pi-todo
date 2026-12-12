@@ -92,15 +92,16 @@ export default function (pi: ExtensionAPI) {
   };
 
   /** Render fresh state without animations, creating the widget when needed. */
-  const paintWidget = (ctx: ExtensionContext) => {
+  const paintWidget = (ctx: ExtensionContext, keepForAnimation = false) => {
     if (ctx.mode !== "tui") return;
-    if (todos.length === 0) {
+    const open = todos.some((todo) => todo.status !== "completed");
+    if (todos.length === 0 || (!open && !keepForAnimation)) {
       clearWidget(ctx);
       return;
     }
     if (!widget) {
       ctx.ui.setWidget(TODO_WIDGET_ID, (tui, theme) => {
-        widget = new TodoWidget(tui, theme);
+        widget = new TodoWidget(tui, theme, () => clearWidget(ctx));
         widget.setTodos(todos);
         return widget;
       });
@@ -113,7 +114,7 @@ export default function (pi: ExtensionAPI) {
   const applyTodos = (ctx: ExtensionContext, next: TodoItem[]) => {
     const completions = newlyCompletedContents(todos, next);
     todos = next;
-    paintWidget(ctx);
+    paintWidget(ctx, completions.length > 0);
     if (widget && completions.length > 0) {
       widget.completeNow(completions);
     }

@@ -1,5 +1,5 @@
 import { type TUI, visibleWidth } from "@earendil-works/pi-tui";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   renderTodoText,
   renderWidgetLines,
@@ -48,15 +48,14 @@ describe("renderWidgetLines", () => {
     expect(lines.join("\n")).not.toContain("five");
   });
 
-  it("says all done instead of counts when everything is completed", () => {
+  it("renders nothing once every todo is completed", () => {
     const lines = renderWidgetLines(
       [todo("one", "completed"), todo("two", "completed")],
       [],
       theme,
       NOW,
     );
-    expect(lines).toHaveLength(1);
-    expect(lines[0]).toContain("<success>all done</>");
+    expect(lines).toEqual([]);
   });
 
   it("strikes a completed item out progressively, then drops it", () => {
@@ -126,9 +125,49 @@ describe("TodoWidget", () => {
     widget.setTodos([todo("one", "completed")]);
     widget.completeNow(["one"], Date.now() - 10_000);
 
-    const lines = widget.render(80);
-    expect(lines.join("\n")).not.toContain("✓");
+    expect(widget.render(80)).toEqual([]);
     widget.dispose();
+  });
+
+  it("hides and reports empty after the final completion animates out", async () => {
+    vi.useFakeTimers();
+    try {
+      let emptied = false;
+      const { tui } = fakeTui();
+      const widget = new TodoWidget(tui, theme, () => {
+        emptied = true;
+      });
+      widget.setTodos([todo("last one", "completed")]);
+      widget.completeNow(["last one"]);
+
+      expect(widget.render(80).length).toBeGreaterThan(0);
+      expect(emptied).toBe(false);
+
+      vi.advanceTimersByTime(800);
+      expect(widget.render(80)).toEqual([]);
+      await Promise.resolve();
+      expect(emptied).toBe(true);
+      widget.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("reappears when a new open todo arrives after emptiness", async () => {
+    vi.useFakeTimers();
+    try {
+      const { tui } = fakeTui();
+      const widget = new TodoWidget(tui, theme);
+      widget.setTodos([todo("last one", "completed")]);
+      expect(widget.render(80)).toEqual([]);
+      await Promise.resolve();
+
+      widget.setTodos([todo("follow-up")]);
+      expect(widget.render(80).some((line) => line.includes("follow-up"))).toBe(true);
+      widget.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("truncates lines to the supplied width", () => {

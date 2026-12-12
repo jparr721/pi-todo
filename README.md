@@ -42,7 +42,7 @@ For multi-step work, maintain exactly one `in_progress` item, preserve still-rel
 
 ### The widget
 
-The widget stays out of the way: a one-line count header (`todos 2/7 · +3 more`), at most the first three open items (`●` in progress, `○` pending), and a short left-to-right strike-out animation when an item is completed, after which the item drops out of the list. Completed work stays visible in the count and in `/todos`. `/todos` shows the full checklist as plain text.
+The widget stays out of the way: a one-line count header (`todos 2/7 · +3 more`), at most the first three open items (`●` in progress, `○` pending), and a short left-to-right strike-out animation when an item is completed, after which the item drops out of the list. Once every todo is completed, the widget disappears entirely. The full checklist remains available through `/todos` as plain text.
 
 Checklist state is stored in `todo_write` tool-result details in the Pi session, so it survives reloads and follows the current session branch when using `/tree`. It does not create files in your project. Writing an empty list clears the checklist.
 

@@ -62,6 +62,8 @@ export function openTodos(todos: TodoItem[]): TodoItem[] {
 /**
  * Render the widget lines: a compact count header, the first
  * {@link MAX_VISIBLE_TODOS} open items, then any animating completions.
+ * Returns no lines once every todo is completed and animations have ended -
+ * finished checklists disappear.
  * Plain text, not truncated; the component truncates to width.
  */
 export function renderWidgetLines(
@@ -70,18 +72,16 @@ export function renderWidgetLines(
   theme: WidgetTheme,
   now: number,
 ): string[] {
-  const lines: string[] = [];
-  const total = todos.length;
+  const active = sweeps.filter((sweep) => sweepIsLive(now - sweep.startedAt));
   const open = openTodos(todos);
-  const completed = total - open.length;
+  if (open.length === 0 && active.length === 0) return [];
 
-  let header = ` ${theme.fg("dim", "todos")}`;
-  if (total > 0) {
-    const count = completed === total ? "all done" : `${completed}/${total}`;
-    header += ` ${theme.fg("success", count)}`;
-    const hidden = open.length - MAX_VISIBLE_TODOS;
-    if (hidden > 0) header += ` ${theme.fg("dim", `+${hidden} more`)}`;
-  }
+  const lines: string[] = [];
+  const completed = todos.length - open.length;
+
+  let header = ` ${theme.fg("dim", "todos")} ${theme.fg("success", `${completed}/${todos.length}`)}`;
+  const hidden = open.length - MAX_VISIBLE_TODOS;
+  if (hidden > 0) header += ` ${theme.fg("dim", `+${hidden} more`)}`;
   lines.push(header);
 
   for (const todo of open.slice(0, MAX_VISIBLE_TODOS)) {
@@ -92,8 +92,7 @@ export function renderWidgetLines(
     }
   }
 
-  for (const sweep of sweeps) {
-    if (!sweepIsLive(now - sweep.startedAt)) continue;
+  for (const sweep of active) {
     lines.push(
       `   ${theme.fg("success", "✓")} ${strikeContent(sweep.content, now - sweep.startedAt, theme)}`,
     );
@@ -128,19 +127,24 @@ export function todoSummary(todos: TodoItem[]): string {
 /**
  * Compact todo checklist widget. Completed items are struck out with a short
  * left-to-right sweep, then drop out of the list; the header keeps the count.
+ * Once everything is completed and the last sweep ends, the widget renders
+ * nothing and reports itself empty so the owner can remove it.
  */
 export class TodoWidget implements Component {
   private todos: TodoItem[] = [];
   private sweeps: Sweep[] = [];
   private timer: ReturnType<typeof setInterval> | undefined;
+  private emptiedNotified = false;
 
   constructor(
     private readonly tui: TUI,
     private readonly theme: WidgetTheme,
+    private readonly onEmpty?: () => void,
   ) {}
 
   setTodos(todos: TodoItem[]): void {
     this.todos = todos;
+    if (openTodos(todos).length > 0) this.emptiedNotified = false;
     // An item reopened since it was completed stops animating.
     const open = new Set(openTodos(todos).map((todo) => todo.content));
     this.sweeps = this.sweeps.filter((sweep) => !open.has(sweep.content));
@@ -163,6 +167,7 @@ export class TodoWidget implements Component {
     this.sweeps = this.sweeps.filter((sweep) => sweepIsLive(Date.now() - sweep.startedAt));
     this.syncTimer();
     const lines = renderWidgetLines(this.todos, this.sweeps, this.theme, Date.now());
+    if (lines.length === 0) this.notifyEmpty();
     return lines.map((line) => truncateToWidth(line, width));
   }
 
@@ -175,6 +180,13 @@ export class TodoWidget implements Component {
       clearInterval(this.timer);
       this.timer = undefined;
     }
+  }
+
+  private notifyEmpty(): void {
+    if (this.emptiedNotified || !this.onEmpty) return;
+    this.emptiedNotified = true;
+    // Defer: the callback removes the widget, which must not happen mid-render.
+    queueMicrotask(this.onEmpty);
   }
 
   private syncTimer(): void {
